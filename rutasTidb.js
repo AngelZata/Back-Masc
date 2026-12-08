@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const pool = require('./tidb');
 const { getDb } = require('./mongo');
+const { obtenerConexionGPS } = require('./gpsConnections');
 
 const router = express.Router();
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -794,6 +795,83 @@ router.post('/usuarios/me/restaurar', verificarToken, async (req, res) => {
     );
   } finally {
     if (conn) conn.release();
+  }
+});
+
+router.post('/gps/comando', verificarToken, async (req, res) => {
+  const { id_dispositivo_gps, intervalo_segundos } = req.body || {};
+  const idDispositivo = typeof id_dispositivo_gps === 'string'
+    ? id_dispositivo_gps.trim()
+    : '';
+  const intervalosPermitidos = [2, 10, 30];
+
+  if (
+    !idDispositivo ||
+    idDispositivo.length > 64 ||
+    !Number.isInteger(intervalo_segundos) ||
+    !intervalosPermitidos.includes(intervalo_segundos)
+  ) {
+    return res.status(400).json({
+      ok: false,
+      codigo: 'PARAMETROS_INVALIDOS',
+      mensaje: 'Indica un dispositivo GPS y un intervalo válido: 2, 10 o 30 segundos.'
+    });
+  }
+
+  let dispositivos;
+  try {
+    [dispositivos] = await pool.query(
+      'SELECT id FROM mascotas WHERE id_usuario = ? AND id_dispositivo_gps = ? LIMIT 1',
+      [req.usuario.id, idDispositivo]
+    );
+  } catch (err) {
+    return manejarErrorTidb(
+      res,
+      err,
+      'No pudimos verificar el dispositivo GPS por ahora.',
+      'POST /gps/comando'
+    );
+  }
+  if (dispositivos.length === 0) {
+    return res.status(404).json({
+      ok: false,
+      codigo: 'GPS_NO_ENCONTRADO',
+      mensaje: 'No encontramos ese dispositivo GPS en tu cuenta.'
+    });
+  }
+
+  const socket = obtenerConexionGPS(idDispositivo);
+  if (!socket || socket.destroyed || !socket.writable) {
+    return res.status(404).json({
+      ok: false,
+      codigo: 'GPS_NO_CONECTADO',
+      mensaje: 'El GPS no está conectado en este momento. Asegúrate de que esté encendido.'
+    });
+  }
+
+  const comando = `8050000 ${intervalo_segundos}\r\n`;
+  try {
+    await new Promise((resolve, reject) => {
+      try {
+        socket.write(comando, (err) => {
+          if (err) reject(err);
+          else resolve();
+        });
+      } catch (err) {
+        reject(err);
+      }
+    });
+    return res.json({
+      ok: true,
+      mensaje: `Comando enviado para cambiar el intervalo a ${intervalo_segundos} segundos.`
+    });
+  } catch (err) {
+    console.error(`[TCP ERROR - POST /gps/comando - dispositivo ${idDispositivo}]`, err.message);
+    return res.status(502).json({
+      ok: false,
+      codigo: 'GPS_COMANDO_NO_ENVIADO',
+      mensaje: 'No se pudo enviar el comando al GPS.'
+    });
   }
 });
 

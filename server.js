@@ -6,6 +6,7 @@ const cors = require('cors');
 const { getDb, guardarHistorialGPS, esSenalGPSReciente } = require('./mongo');
 const rutasTidb = require('./rutasTidb');
 const rutasMongo = require('./rutasMongo');
+const { registrarConexionGPS, quitarConexionGPS } = require('./gpsConnections');
 
 const app = express();
 app.use(cors());
@@ -94,6 +95,7 @@ const tcpServer = net.createServer((socket) => {
   const peer = `${socket.remoteAddress}:${socket.remotePort}`;
   const ts = () => new Date().toISOString();
   let tcpBuffer = '';
+  let deviceIdCurrent = null;
 
   console.log(`[${ts()}] [TCP #${connId}] CONECTADO desde ${peer}`);
   socket.setTimeout(60000);
@@ -116,6 +118,12 @@ const tcpServer = net.createServer((socket) => {
       if (!parsed) {
         console.log(`[${ts()}] [TCP #${connId}] TRAMA IGNORADA (no V1 o fix != A): ${cleanPacket}`);
         continue;
+      }
+
+      if (deviceIdCurrent !== parsed.deviceId) {
+        quitarConexionGPS(deviceIdCurrent, socket);
+        deviceIdCurrent = parsed.deviceId;
+        registrarConexionGPS(deviceIdCurrent, socket);
       }
 
       if (!esSenalGPSReciente(parsed.updatedAt)) {
@@ -145,6 +153,7 @@ const tcpServer = net.createServer((socket) => {
   });
 
   socket.on('close', (hadError) => {
+    quitarConexionGPS(deviceIdCurrent, socket);
     console.log(`[${ts()}] [TCP #${connId}] CONEXIÓN CERRADA (hadError=${hadError}) desde ${peer}`);
   });
 
