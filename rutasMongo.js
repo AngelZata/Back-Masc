@@ -69,7 +69,7 @@ router.get('/publicaciones/mias', verificarToken, async (req, res) => {
 
 // Crear publicación
 router.post('/publicaciones', verificarToken, async (req, res) => {
-  const { descripcion = '', urls_multimedia = [], etiquetas = [] } = req.body || {};
+  const { descripcion = '', urls_multimedia = [], etiquetas = [], foto_usuario = null } = req.body || {};
   if (!descripcion.trim() && urls_multimedia.length === 0) {
     return res.status(400).json({ ok: false, mensaje: 'Agrega texto o al menos una imagen.' });
   }
@@ -79,6 +79,7 @@ router.post('/publicaciones', verificarToken, async (req, res) => {
     const doc = {
       id_usuario: req.usuario.id,
       nombre_usuario: req.usuario.nombre,
+      foto_usuario,
       descripcion: descripcion.trim(),
       urls_multimedia,
       etiquetas,
@@ -179,7 +180,7 @@ router.post('/publicaciones/:id/comentarios', verificarToken, async (req, res) =
     return res.status(400).json({ ok: false, mensaje: 'ID de publicación inválido.' });
   }
 
-  const { texto } = req.body || {};
+  const { texto, foto_usuario = null } = req.body || {}; // 👈 Recibir foto_usuario
   if (!texto || !texto.trim()) {
     return res.status(400).json({ ok: false, mensaje: 'El comentario no puede estar vacío.' });
   }
@@ -189,6 +190,7 @@ router.post('/publicaciones/:id/comentarios', verificarToken, async (req, res) =
     const comentario = {
       id_usuario: req.usuario.id,
       nombre_usuario: req.usuario.nombre,
+      foto_usuario,
       texto: texto.trim(),
       fecha_creacion: new Date()
     };
