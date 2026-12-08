@@ -799,25 +799,68 @@ router.post('/usuarios/me/restaurar', verificarToken, async (req, res) => {
 });
 
 router.post('/gps/comando', verificarToken, async (req, res) => {
-  const { id_dispositivo_gps, intervalo_segundos } = req.body || {};
+  const {
+    id_dispositivo_gps,
+    tipo_comando = 'INTERVALO',
+    intervalo_segundos,
+    modo_reposo
+  } = req.body || {};
+
   const idDispositivo = typeof id_dispositivo_gps === 'string'
     ? id_dispositivo_gps.trim()
     : '';
-  const intervalosPermitidos = [2, 10, 30];
 
-  if (
-    !idDispositivo ||
-    idDispositivo.length > 64 ||
-    !Number.isInteger(intervalo_segundos) ||
-    !intervalosPermitidos.includes(intervalo_segundos)
-  ) {
+  const tiposPermitidos = ['INTERVALO', 'REBOOT', 'UBICACION_INMEDIATA', 'MODO_REPOSO'];
+  const tipoUpper = String(tipo_comando).toUpperCase().trim();
+
+  if (!idDispositivo || idDispositivo.length > 64 || !tiposPermitidos.includes(tipoUpper)) {
     return res.status(400).json({
       ok: false,
       codigo: 'PARAMETROS_INVALIDOS',
-      mensaje: 'Indica un dispositivo GPS y un intervalo válido: 2, 10 o 30 segundos.'
+      mensaje: 'Indica un dispositivo GPS y un tipo de comando válido (INTERVALO, REBOOT, UBICACION_INMEDIATA, MODO_REPOSO).'
     });
   }
 
+  // 1. Construir el comando específico y mensaje de respuesta según la acción
+  let comando = '';
+  let mensajeExito = '';
+
+  if (tipoUpper === 'INTERVALO') {
+    const intervalosPermitidos = [2, 10, 30];
+    if (!Number.isInteger(intervalo_segundos) || !intervalosPermitidos.includes(intervalo_segundos)) {
+      return res.status(400).json({
+        ok: false,
+        codigo: 'INTERVALO_INVALIDO',
+        mensaje: 'Para el comando INTERVALO, indica un valor válido: 2, 10 o 30 segundos.'
+      });
+    }
+    comando = `8050000 ${intervalo_segundos}\r\n`;
+    mensajeExito = `Comando enviado para cambiar el intervalo a ${intervalo_segundos} segundos.`;
+
+  } else if (tipoUpper === 'REBOOT') {
+    comando = 'REBOOT\r\n';
+    mensajeExito = 'Comando enviado para reiniciar el rastreador GPS.';
+
+  } else if (tipoUpper === 'UBICACION_INMEDIATA') {
+    comando = 'CQ\r\n';
+    mensajeExito = 'Comando enviado para solicitar la ubicación inmediata de la mascota.';
+
+  } else if (tipoUpper === 'MODO_REPOSO') {
+    const modosPermitidos = [1, 2]; // 1 = Continuo, 2 = Reposo por movimiento (Ahorro inteligente)
+    if (!Number.isInteger(modo_reposo) || !modosPermitidos.includes(modo_reposo)) {
+      return res.status(400).json({
+        ok: false,
+        codigo: 'MODO_REPOSO_INVALIDO',
+        mensaje: 'Para MODO_REPOSO indica 1 (Modo continuo) o 2 (Reposo por movimiento).'
+      });
+    }
+    comando = `WORK0000 ${modo_reposo}\r\n`;
+    mensajeExito = modo_reposo === 2
+      ? 'Comando enviado para activar el Modo Ahorro Inteligente (Reposo por movimiento).'
+      : 'Comando enviado para activar el Modo Continuo.';
+  }
+
+  // 2. Verificar que el dispositivo le pertenezca a una mascota del usuario autenticado en TiDB
   let dispositivos;
   try {
     [dispositivos] = await pool.query(
@@ -832,6 +875,7 @@ router.post('/gps/comando', verificarToken, async (req, res) => {
       'POST /gps/comando'
     );
   }
+
   if (dispositivos.length === 0) {
     return res.status(404).json({
       ok: false,
@@ -840,6 +884,7 @@ router.post('/gps/comando', verificarToken, async (req, res) => {
     });
   }
 
+  // 3. Verificar que el dispositivo tenga una conexión TCP Socket activa
   const socket = obtenerConexionGPS(idDispositivo);
   if (!socket || socket.destroyed || !socket.writable) {
     return res.status(404).json({
@@ -849,7 +894,7 @@ router.post('/gps/comando', verificarToken, async (req, res) => {
     });
   }
 
-  const comando = `8050000 ${intervalo_segundos}\r\n`;
+  // 4. Escribir el comando por el puerto Socket TCP
   try {
     await new Promise((resolve, reject) => {
       try {
@@ -863,7 +908,7 @@ router.post('/gps/comando', verificarToken, async (req, res) => {
     });
     return res.json({
       ok: true,
-      mensaje: `Comando enviado para cambiar el intervalo a ${intervalo_segundos} segundos.`
+      mensaje: mensajeExito
     });
   } catch (err) {
     console.error(`[TCP ERROR - POST /gps/comando - dispositivo ${idDispositivo}]`, err.message);
