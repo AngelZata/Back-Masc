@@ -86,7 +86,9 @@ function verificarToken(req, res, next) {
 // ==========================================
 
 router.post('/usuarios/registro', async (req, res) => {
-  const { nombre, correo, contrasena } = req.body || {};
+  // 1. Agregar 'plan' aquí (por defecto 'free')
+  const { nombre, correo, contrasena, plan = 'free' } = req.body || {};
+  
   const faltantes = [];
   if (!nombre) faltantes.push('nombre');
   if (!correo) faltantes.push('correo');
@@ -115,9 +117,11 @@ router.post('/usuarios/registro', async (req, res) => {
     await conn.beginTransaction();
 
     const hash = await bcrypt.hash(contrasena, 10);
+
+    // 2. Agregar la columna 'plan' en la consulta INSERT
     const [result] = await conn.query(
-      'INSERT INTO usuarios (nombre, correo, contrasena_hash, rol) VALUES (?, ?, ?, ?)',
-      [nombre.trim(), correo.toLowerCase().trim(), hash, 'dueno']
+      'INSERT INTO usuarios (nombre, correo, contrasena_hash, rol, plan) VALUES (?, ?, ?, ?, ?)',
+      [nombre.trim(), correo.toLowerCase().trim(), hash, 'dueno', plan]
     );
     const idUsuario = result.insertId;
 
@@ -157,8 +161,9 @@ router.post('/usuarios/login', async (req, res) => {
   }
 
   try {
+    // 1. Agregar 'plan' al SELECT
     const [rows] = await pool.query(
-      'SELECT id, nombre, correo, contrasena_hash, rol, estado, intentos_fallidos, bloqueado_hasta FROM usuarios WHERE correo = ?',
+      'SELECT id, nombre, correo, contrasena_hash, rol, plan, estado, intentos_fallidos, bloqueado_hasta FROM usuarios WHERE correo = ?',
       [correo.toLowerCase().trim()]
     );
 
@@ -221,10 +226,11 @@ router.post('/usuarios/login', async (req, res) => {
       { expiresIn: '7d' }
     );
 
+    // 2. Incluir 'plan' en la respuesta JSON
     res.json({
       ok: true,
       token,
-      usuario: { id: user.id, nombre: user.nombre, correo: user.correo, rol: user.rol }
+      usuario: { id: user.id, nombre: user.nombre, correo: user.correo, rol: user.rol, plan: user.plan || 'free' }
     });
   } catch (err) {
     return manejarErrorTidb(
@@ -248,8 +254,9 @@ function formatearUsuario(user) {
 
 router.get('/usuarios/me', verificarToken, async (req, res) => {
   try {
+    // Agregar 'plan' aquí
     const [rows] = await pool.query(
-      'SELECT id, nombre, correo, rol, imagen, fecha_creacion FROM usuarios WHERE id = ?',
+      'SELECT id, nombre, correo, rol, plan, imagen, fecha_creacion FROM usuarios WHERE id = ?',
       [req.usuario.id]
     );
     if (rows.length === 0) {
@@ -271,13 +278,14 @@ router.get('/usuarios/me', verificarToken, async (req, res) => {
 });
 
 router.put('/usuarios/me', verificarToken, async (req, res) => {
-  const { nombre, correo, contrasena, imagen_base64 } = req.body || {};
+  // 1. Agregar 'plan' aquí
+  const { nombre, correo, contrasena, imagen_base64, plan } = req.body || {};
 
-  if (!nombre && !correo && !contrasena && !imagen_base64) {
+  if (!nombre && !correo && !contrasena && !imagen_base64 && !plan) {
     return res.status(400).json({
       ok: false,
       codigo: 'SIN_CAMBIOS',
-      mensaje: 'Envía al menos un campo para actualizar (nombre, correo, contrasena o imagen_base64).'
+      mensaje: 'Envía al menos un campo para actualizar (nombre, correo, contrasena, imagen_base64 o plan).'
     });
   }
 
@@ -293,18 +301,21 @@ router.put('/usuarios/me', verificarToken, async (req, res) => {
     const hash = contrasena ? await bcrypt.hash(contrasena, 10) : null;
     const imagenBuffer = imagen_base64 ? Buffer.from(imagen_base64.replace(/^data:image\/\w+;base64,/, ''), 'base64') : null;
 
+    // 2. Agregar 'plan = COALESCE(?, plan)' en la consulta UPDATE
     const [result] = await pool.query(
       `UPDATE usuarios
        SET nombre = COALESCE(?, nombre),
            correo = COALESCE(?, correo),
            contrasena_hash = COALESCE(?, contrasena_hash),
-           imagen = COALESCE(?, imagen)
+           imagen = COALESCE(?, imagen),
+           plan = COALESCE(?, plan)
        WHERE id = ?`,
       [
         nombre ? nombre.trim() : null,
         correo ? correo.toLowerCase().trim() : null,
         hash,
         imagenBuffer,
+        plan ? plan.trim() : null,
         req.usuario.id
       ]
     );
